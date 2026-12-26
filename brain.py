@@ -8,6 +8,45 @@ import urllib.request
 class BrainError(Exception):
     """Πρόβλημα με το μοντέλο, με μήνυμα που μπορεί να διαβάσει ο χρήστης."""
 
+TASK_FORM = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "day": {"type": "string"},
+        "duration": {"type": "string"},
+    },
+    "required": ["title", "day", "duration"],
+}
+
+TASK_HELP = TASK_HELP = """Ο χρήστης ζητάει να θυμάσαι μια εργασία, ίσως με ορθογραφικά λάθη,
+σε greeklish ή στα αγγλικά. Γράψε με σωστή ορθογραφία:
+- title: τι πρέπει να κάνει, σύντομα. Αν έγραψε αγγλικά, στα αγγλικά. Αλλιώς στα ελληνικά.
+- day: πάντα στα ελληνικά, σήμερα, αύριο, μεθαύριο, όνομα ημέρας ή ημερομηνία όπως 15/1. Κενό αν δεν λέει.
+- duration: όπως 2ω ή 45λ. Κενό αν δεν λέει.
+Παράδειγμα: «θυμισε μου την πεμτη να διαβασω φυσικι για 2 ορες»
+{"title": "διάβασμα φυσικής", "day": "Πέμπτη", "duration": "2ω"}
+Παράδειγμα: «βαλε να παρω τιλεφονο τον γιατρο»
+{"title": "τηλέφωνο στον γιατρό", "day": "", "duration": ""}
+Παράδειγμα: «remind me tomorrow to buy milk»
+{"title": "buy milk", "day": "αύριο", "duration": ""}"""
+
+DONE_FORM = {
+    "type": "object",
+    "properties": {
+        "number": {"type": "integer"},
+        "duration": {"type": "string"},
+    },
+    "required": ["number", "duration"],
+}
+
+DONE_HELP = """Ο χρήστης λέει ότι τελείωσε μια εργασία, ίσως με ορθογραφικά λάθη.
+- number: ο αριθμός της εργασίας από τη λίστα. 0 αν δεν ταιριάζει καμία.
+- duration: πόση ώρα του πήρε, όπως 1ω30 ή 45λ. Κενό αν δεν λέει.
+Παράδειγμα, αν η λίστα έχει «7. διάβασμα φυσικής»:
+«τελιωσα τη φυσικι, μου πηρε μιαμιση ορα»
+{"number": 7, "duration": "1ω30"}
+Η λίστα:
+"""
 
 class OllamaBrain:
     def __init__(self, config):
@@ -28,12 +67,12 @@ class OllamaBrain:
             return f"Το μοντέλο {model} δεν έχει κατέβει ακόμη."
         return None
 
-    def answer(self, messages):
+    def answer(self, messages, **extra):
         box = queue.Queue()
         
         def listen():
             try:
-                for text in self._stream(messages):
+                for text in self._stream(messages, **extra):
                     box.put(text)
                 box.put(None)
             except Exception as error:
@@ -52,9 +91,21 @@ class OllamaBrain:
                 raise piece
             yield piece
     
-    def _stream(self, messages):
+    def fill_form(self, sentence, help_text, form):
+        """Ζητάει από το μοντέλο να συμπληρώσει μια φόρμα από μια πρόταση."""
+        messages = [{"role": "system", "content": help_text},
+                    {"role": "user", "content": sentence}]
+        text = "".join(self.answer(messages, format=form))
+        try:
+            return json.loads(text)
+        except ValueError as error:
+            raise BrainError("Δεν κατάλαβα τι εννοείς.") from error
+    
+    def _stream(self, messages, **extra):
         """Δίνει την απάντηση κομμάτι κομμάτι, όπως τη γράφει το μοντέλο."""
+        
         body = json.dumps({
+            
             "model": self.config["model"],
             "messages": messages,
             "stream": True,
@@ -63,10 +114,13 @@ class OllamaBrain:
                 "num_ctx": self.config["context_tokens"],
                 "num_predict": self.config["max_answer_tokens"],
             },
+            **extra,
         }).encode("utf-8")
+        
         request = urllib.request.Request(
             self.url + "/api/chat", body, {"Content-Type": "application/json"})
         finished = False
+        
         try:
             # Το πρώτο φόρτωμα του μοντέλου μπορεί να αργήσει.
             with self.http.open(request, timeout=300) as reply:

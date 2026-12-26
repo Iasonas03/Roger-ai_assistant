@@ -5,9 +5,9 @@
 """
 import re
 from datetime import date, datetime, timedelta
-
+import difflib
 import planner
-from planner import plain, show_date, show_minutes
+from planner import plain, show_date, show_minutes, sound
 
 SKILLS = {}
 HELP = []
@@ -22,13 +22,26 @@ def skill(description, *names):
     return register
 
 
+CAREFUL = {"σβησε", "ξεχνα", "νεα", "εγινε", "delete", "forget", "new", "done"}
+
+
+def closest(word, options, cutoff=0.7):
+    sounds = {sound(option): option for option in options}
+    found = difflib.get_close_matches(sound(word), sounds, n=1, cutoff=cutoff)
+    return sounds[found[0]] if found else None
+
+
 def run(line, memory):
     name, _, text = line[1:].partition(" ")
     function = SKILLS.get(plain(name))
     if function is None:
-        return "Δεν ξέρω αυτή την εντολή. Γράψε /βοήθεια."
+        guess = closest(name, SKILLS)
+        if guess is None:
+            return "Δεν ξέρω αυτή την εντολή. Γράψε /βοήθεια."
+        if guess in CAREFUL and sound(name) != sound(guess):
+            return f"Μήπως εννοείς /{guess}; Γράψε το ξανά για να είμαι σίγουρος."
+        function = SKILLS[guess]
     return function(memory, text.strip())
-
 
 @skill("δείχνει τις εντολές", "βοήθεια", "help")
 def show_help(memory, text):
@@ -189,3 +202,59 @@ def delete_task(memory, text):
 def count_tasks(memory, text):
     number = len(planner.pending(memory.tasks))
     return f"Εργασίες που σου μένουν: {number}"
+
+
+def guess_task(memory, line):
+    said = [plain(word).strip(".,;!") for word in line.split() if len(word) > 3]
+    for task in planner.pending(memory.tasks):
+        for word in task["title"].split():
+            if len(word) > 3 and closest(word, said):
+                return task
+    return None
+
+
+@skill("ξεκινάει χρονόμετρο για μια εργασία, π.χ. /ξεκινάω 1", "ξεκινάω", "start")
+def start_work(memory, text):
+    task = find_task(memory, text)
+    if not task:
+        return NO_TASK
+    if memory.session:
+        return "Έχω ήδη σημειώσει ότι ξεκίνησες κάτι. Πες μου πρώτα ότι τελείωσες."
+    now = datetime.now()
+    memory.session = {"task": task["id"], "start": now.isoformat()}
+    memory.save()
+    return f"ΟΚ, το σημειώνω! Ξεκίνησες «{task['title']}» στις {now:%H:%M}. Καλή δύναμη!"
+
+
+@skill("σταματάει το χρονόμετρο, ή /σταμάτα 2ω αν το ξέχασες ανοιχτό", "σταμάτα", "stop")
+def stop_work(memory, text):
+    if not memory.session:
+        return "Δεν έχω σημειώσει ότι ξεκίνησες κάτι."
+    start = datetime.fromisoformat(memory.session["start"])
+    passed = max(1, round((datetime.now() - start).total_seconds() / 60))
+    minutes = planner.parse_minutes(text) or passed
+    task = next((t for t in memory.tasks if t["id"] == memory.session["task"]), None)
+    memory.session = None
+    if task is None:
+        memory.save()
+        return "Αυτή η εργασία δεν υπάρχει πια, οπότε δεν έγραψα χρόνο."
+    day = start.date().isoformat()
+    task["spent"] += minutes
+    memory.log.append({"day": day, "title": task["title"], "minutes": minutes})
+    memory.save()
+    total = sum(e["minutes"] for e in memory.log
+                if e["day"] == day and e["title"] == task["title"])
+    return (f"ΟΚ, μπράβο! {show_date(day)}: ασχολήθηκες {show_minutes(total)} με «{task['title']}». "
+            f"Μένουν περίπου {show_minutes(planner.remaining(task, memory.tasks))}.")
+
+
+@skill("δείχνει πόσο δούλεψες κάθε μέρα", "ημερολόγιο", "log")
+def show_log(memory, text):
+    totals = {}
+    for entry in memory.log:
+        key = (entry["day"], entry["title"])
+        totals[key] = totals.get(key, 0) + entry["minutes"]
+    if not totals:
+        return "Δεν έχω μετρήσει δουλειά ακόμη. Ξεκίνα με /ξεκινάω."
+    return "\n".join(f"  {show_date(day)}: {title}, {show_minutes(minutes)}"
+                     for (day, title), minutes in list(totals.items())[-14:])

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime
 from pathlib import Path
 import planner
 from memory import Memory
@@ -8,7 +8,7 @@ import ctypes
 import threading
 import time
 import os
-import subprocess 
+import subprocess
 
 
 def make_picture():
@@ -31,6 +31,7 @@ def reminder_text():
 
 
 AWAY = 30 * 60  # μισή ώρα, σε δευτερόλεπτα
+CHECK = 60 * 60  # κάθε πότε ρωτάει αν συνεχίζεις
 
 
 class LastInput(ctypes.Structure):
@@ -45,13 +46,37 @@ def idle_seconds():
     return ((now - info.dwTime) & 0xFFFFFFFF) / 1000
 
 
+def current_work():
+    memory = Memory(Path(__file__).resolve().parent / "memory.json")
+    for task in memory.tasks:
+        if memory.session and task["id"] == memory.session["task"]:
+            return task["title"], datetime.fromisoformat(memory.session["start"]).timestamp()
+    return None
+
+
+def still_there(work, until):
+    title, start = work
+    spent = planner.show_minutes(max(1, round((until - start) / 60)))
+    return f"Ασχολείσαι ακόμα με «{title}»; Έχεις {spent}. Αν σταμάτησες, γράψε /σταμάτα {spent}"[:250]
+
+
 def watch(icon):
-    last = time.time() - idle_seconds()
+    last = asked = time.time() - idle_seconds()
     while True:
         time.sleep(5)
-        latest = time.time() - idle_seconds()
+        now = time.time()
+        latest = now - idle_seconds()
         if latest - last > AWAY:
-            icon.notify(reminder_text(), "Καλώς ήρθες πάλι, Jason!")
+            work = current_work()
+            text = still_there(work, last) if work else reminder_text()
+            icon.notify(text, "Καλώς ήρθες πάλι, Jason!")
+            asked = now
+        elif now - asked > CHECK:
+            work = current_work()
+            asked = work[1] if work else now
+            if now - asked > CHECK:
+                icon.notify(still_there(work, now), "Roger")
+                asked = now
         last = latest
 
 

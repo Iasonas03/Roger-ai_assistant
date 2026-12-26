@@ -3,10 +3,10 @@ import json
 import sys
 from datetime import date
 from pathlib import Path
-
+import re
 import planner
 import skills
-from brain import BrainError, OllamaBrain
+from brain import DONE_FORM, DONE_HELP, TASK_FORM, TASK_HELP, BrainError, OllamaBrain
 from memory import Memory
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +28,7 @@ def build_messages(config, memory, question):
     limit = config["history_messages"]
     recent = memory.history[-limit:] if limit > 0 else []
     return [{"role": "system", "content": system}, *recent,
-            {"role": "user", "content": question}]
+            {"role": "user", "content": question + language_hint(question)}]
 
 
 def ask(config, brain, memory, question):
@@ -52,6 +52,105 @@ def ask(config, brain, memory, question):
         return
     if parts:
         memory.add_exchange(question, "".join(parts))
+
+WISHES = ["θυμησε", "θυμισε", "υπενθυμισε", "βαλε", "προσθεσε"]
+
+
+FINISHED = ["τελειωσα", "ολοκληρωσα"]
+STARTING = ["ξεκιναω", "ξεκινησω", "ξεκινησα", "αρχιζω", "αρχισω"]
+WISHES = ["θυμησε", "θυμισε", "υπενθυμισε", "βαλε", "προσθεσε", "remind"]
+FINISHED = ["τελειωσα", "ολοκληρωσα", "finished"]
+STARTING = ["ξεκιναω", "ξεκινησω", "ξεκινησα", "αρχιζω", "αρχισω", "start", "starting"]
+ENGLISH = {"the", "you", "is", "are", "what", "how", "my", "and", "can", "hello", "hi", "please",
+           "thanks", "have", "will", "for", "with", "it", "this", "today", "tomorrow"}
+
+
+def said_yes(reply):
+    return skills.closest(reply.strip(), ["ναι", "yes", "y", "ok"], 0.9) is not None
+
+
+def language_hint(line):
+    """Λέει στο μοντέλο σε ποια γλώσσα να απαντήσει."""
+    if re.search("[α-ω]", planner.plain(line)):
+        return ""
+    if ENGLISH & set(re.findall("[a-z]+", line.lower())):
+        return "\n(Answer in English.)"
+    return "\n(Έγραψα σε greeklish. Απάντησε στα ελληνικά, με ελληνικά γράμματα.)"
+
+
+def wants(line, words):
+        return any(skills.closest(word, words, 0.8) for word in line.split())
+
+
+def offer_task(brain, memory, line):
+    if brain.problem():
+        return False
+    print("Μισό να το σημειώσω...")
+    try:
+        found = brain.fill_form(line, TASK_HELP, TASK_FORM)
+        details = [found["title"].replace("|", " ").strip()]
+        if planner.parse_date(found["day"], date.today()):
+            details.append(found["day"])
+        if planner.parse_minutes(found["duration"]):
+            details.append(found["duration"])
+        command = " | ".join(details)
+        reply = input(f"Να βάλω εργασία «{command}»; (ναι/όχι) ")
+    except KeyboardInterrupt:
+        print("\n(Σταμάτησα.)")
+        return True
+    except BrainError as error:
+        print(error)
+        return False
+    if not said_yes(reply):
+        return False
+    print(skills.add_task(memory, command))
+    return True
+
+
+def offer_done(brain, memory, line):
+    if brain.problem():
+        return False
+    print("Μισό να δω ποια εννοείς...")
+    names = "\n".join(f"{t['id']}. {t['title']}" for t in planner.pending(memory.tasks))
+    try:
+        found = brain.fill_form(line, DONE_HELP + names, DONE_FORM)
+        task = skills.find_task(memory, str(found["number"]))
+        if task is None:
+            print("Δεν βρήκα ποια εργασία εννοείς, οπότε δεν έκλεισα καμία.")
+            return False
+        duration = found["duration"]
+        if not planner.parse_minutes(duration):
+            duration = input(f"Πόση ώρα σου πήρε το «{task['title']}»; (π.χ. 1ω30) ")
+        reply = input(f"Να κλείσω το «{task['title']}» με {duration}; (ναι/όχι) ")
+    except KeyboardInterrupt:
+        print("\n(Σταμάτησα.)")
+        return True
+    except BrainError as error:
+        print(error)
+        return False
+    if said_yes(reply):
+        print(skills.finish_task(memory, f"{task['id']} {duration}"))
+    else:
+        print("Εντάξει, δεν έκλεισα τίποτα.")
+    return True
+
+
+def offer_start(memory, line):
+    task = skills.guess_task(memory, line)
+    if task is None or wants(line, ["αυριο", "μεθαυριο", "tomorrow"]):
+        return False
+    print(skills.start_work(memory, str(task["id"])))
+    return True
+
+
+def offer_stop(memory, line):
+    if not memory.session or not wants(line, FINISHED):
+        return False
+    task = skills.guess_task(memory, line)
+    if task and task["id"] != memory.session["task"]:
+        return False
+    print(skills.stop_work(memory, ""))
+    return True
 
 
 def main():
@@ -85,6 +184,14 @@ def main():
         if line.startswith("/"):
             print(skills.run(line, memory))
         elif line:
+            if offer_stop(memory, line):
+                continue
+            if wants(line, STARTING) and offer_start(memory, line):
+                continue
+            if wants(line, WISHES) and offer_task(brain, memory, line):
+                continue
+            if wants(line, FINISHED) and offer_done(brain, memory, line):
+                continue
             ask(config, brain, memory, line)
 
 

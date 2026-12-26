@@ -20,11 +20,30 @@ def plain(text):
     return "".join(c for c in letters if not unicodedata.combining(c)).replace("ς", "σ")
 
 
+SOUNDS = [
+    ("ου", "u"), ("αυ", "av"), ("ευ", "ev"), ("αι", "e"), ("ει", "i"), ("οι", "i"),
+    ("μπ", "b"), ("ντ", "d"), ("γκ", "g"), ("γγ", "g"),
+    ("ou", "u"), ("au", "av"), ("ay", "av"), ("eu", "ev"), ("ey", "ev"),
+    ("ai", "e"), ("ei", "i"), ("oi", "i"), ("mp", "b"), ("nt", "d"), ("gk", "g"),
+    ("th", "8"), ("ch", "χ"), ("ph", "f"), ("h", "i"), ("3", "ξ"),
+    ("ξ", "ks"), ("ψ", "ps"), ("θ", "8"), ("χ", "x"),
+]
+LETTERS = str.maketrans("αβγδεζηικλμνοπρστυφωbcjqwy", "avgdeziiklmnoprstifovkikoi")
+
+
+def sound(text):
+    """Πώς ακούγεται μια λέξη, ίδιο για ελληνικά και greeklish: εργασία, ergasia."""
+    text = plain(text)
+    for old, new in SOUNDS:
+        text = text.replace(old, new)
+    return re.sub(r"(.)\1", r"\1", text.translate(LETTERS))
+
+
 def parse_minutes(text):
     """«2ω», «1,5 ώρες», «2ω30», «45λ» σε λεπτά. None αν δεν είναι διάρκεια."""
     match = re.fullmatch(
-        r"(?:(\d+(?:[.,]\d+)?)\s*(?:ωρεσ|ωρα|ω|h))?\s*"
-        r"(?:(\d+)\s*(?:λεπτα|λεπτο|λ|m)?)?", plain(text).strip())
+        r"(?:(\d+(?:[.,]\d+)?)\s*(?:ωρεσ|ωρα|ω|hours|hour|h|wres|wra|w))?\s*"
+        r"(?:(\d+)\s*(?:λεπτα|λεπτο|λ|lepta|minutes|min|m)?)?", plain(text).strip())
     if not match or not any(match.groups()):
         return None
     hours, minutes = match.groups()
@@ -37,12 +56,14 @@ def parse_minutes(text):
 def parse_date(text, today):
     """«αύριο», «Πέμπτη», «15/1» σε ημερομηνία. None αν δεν είναι ημερομηνία."""
     word = plain(text).strip()
-    near = {"σημερα": 0, "αυριο": 1, "μεθαυριο": 2}
-    if word in near:
-        return today + timedelta(days=near[word])
-    names = [plain(day) for day in DAYS]
-    if word in names:
-        return today + timedelta(days=(names.index(word) - today.weekday()) % 7)
+    near = ["σήμερα", "αύριο", "μεθαύριο"]
+    for days, name in enumerate(near):
+        if sound(word) == sound(name):
+            return today + timedelta(days=days)
+    for number, name in enumerate(DAYS):
+        if sound(word) == sound(name):
+            return today + timedelta(days=(number - today.weekday()) % 7)
+        
     match = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", word)
     if not match:
         return None
