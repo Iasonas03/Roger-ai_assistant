@@ -1,3 +1,6 @@
 memory.json
 memory.tmp
 __pycache__
+phone_topic.txt
+activity.json
+telegram.json

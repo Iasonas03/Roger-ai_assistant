@@ -1,10 +1,13 @@
 """Roger, προσωπικός βοηθός. Ξεκινάει με: python roger.py"""
 import json
 import sys
+import time
 from datetime import date
 from pathlib import Path
 import re
+import activity
 import planner
+import screen
 import skills
 from brain import DONE_FORM, DONE_HELP, TASK_FORM, TASK_HELP, BrainError, OllamaBrain
 from memory import Memory
@@ -23,6 +26,9 @@ def build_messages(config, memory, question):
     if waiting:
         system += "\nΟι εκκρεμότητες του χρήστη:\n- " + "\n- ".join(
             planner.describe(task, memory.tasks, today) for task in waiting)
+    seen = activity.summary()
+    if seen:
+        system += "\nΧρόνος σήμερα σε κάθε παράθυρο του υπολογιστή:\n" + seen
     system += ("\nΔεν μπορείς να αλλάξεις εργασίες ή να στείλεις μηνύματα. "
                "Για νέα εργασία, πες στον χρήστη να γράψει /εργασία, και για πρόγραμμα /πλάνο.")
     limit = config["history_messages"]
@@ -153,6 +159,48 @@ def offer_stop(memory, line):
     return True
 
 
+def offer_look(brain, line):
+    if brain.problem():
+        return False
+    print("Πήγαινε στο παράθυρο που θέλεις να δω. Κοιτάω σε 5 δευτερόλεπτα...")
+    try:
+        time.sleep(5)
+        title = screen.window_title()
+        question = (f"Αυτή είναι η οθόνη μου. Μπροστά είναι το παράθυρο «{title}». {line}\n"
+                    "Απάντησε σύντομα. Αν δεν διαβάζεις κάτι καθαρά, πες το και μη μαντεύεις.")
+        message = {"role": "user", "content": question + language_hint(line),
+                   "images": [screen.picture()]}
+        print(f"Είδα το «{title}». Το σκέφτομαι, θα αργήσω λίγο...")
+        for part in brain.answer([message]):
+            print(part, end="", flush=True)
+        print()
+    except KeyboardInterrupt:
+        print("\n(Σταμάτησα.)")
+    except (BrainError, OSError) as error:
+        print(f"Δεν τα κατάφερα: {error}")
+    return True
+
+
+def handle(config, brain, memory, line):
+    if line.startswith("/"):
+        print(skills.run(line, memory))
+    elif line:
+        if offer_stop(memory, line):
+            return
+        if wants(line, STARTING) and offer_start(memory, line):
+            return
+        if wants(line, WISHES) and offer_task(brain, memory, line):
+            return
+        if wants(line, FINISHED) and offer_done(brain, memory, line):
+            return
+        if wants(line, ["τι", "what"]) and wants(line, ["εκανα", "did"]):
+            print(skills.show_today(memory, ""))
+            return
+        if wants(line, ["οθονη", "screen"]) and offer_look(brain, line):
+            return
+        ask(config, brain, memory, line)
+
+
 def main():
     for stream in (sys.stdin, sys.stdout):
         # Στα Windows, όταν η είσοδος δεν είναι παράθυρο, η προεπιλογή δεν είναι UTF-8.
@@ -181,18 +229,8 @@ def main():
         if planner.plain(line) in EXIT_WORDS:
             print("Τα λέμε!")
             return
-        if line.startswith("/"):
-            print(skills.run(line, memory))
-        elif line:
-            if offer_stop(memory, line):
-                continue
-            if wants(line, STARTING) and offer_start(memory, line):
-                continue
-            if wants(line, WISHES) and offer_task(brain, memory, line):
-                continue
-            if wants(line, FINISHED) and offer_done(brain, memory, line):
-                continue
-            ask(config, brain, memory, line)
+        memory = Memory(HERE / "memory.json")
+        handle(config, brain, memory, line)
 
 
 if __name__ == "__main__":

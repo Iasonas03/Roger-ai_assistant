@@ -1,5 +1,7 @@
 from datetime import date, timedelta, datetime
 from pathlib import Path
+import activity
+import phone
 import planner
 from memory import Memory
 import pystray
@@ -60,8 +62,24 @@ def still_there(work, until):
     return f"Ασχολείσαι ακόμα με «{title}»; Έχεις {spent}. Αν σταμάτησες, γράψε /σταμάτα {spent}"[:250]
 
 
+DISTRACTIONS = ["YouTube", "Netflix", "Instagram", "TikTok", "Facebook", "Twitch"]
+drifting = 0
+
+
+def look_around(icon):
+    """Μία φορά το λεπτό: σημειώνει το παράθυρο και σε σκουντάει αν ξέφυγες."""
+    global drifting
+    title = activity.note()
+    site = next((name for name in DISTRACTIONS if name.lower() in title.lower()), None)
+    work = current_work()
+    drifting = drifting + 1 if site and work else 0
+    if drifting == 15:
+        icon.notify(f"Ξεκίνησες «{work[0]}», αλλά είσαι 15 λεπτά στο {site}. Συνεχίζουμε;"[:250], "Roger")
+
+
 def watch(icon):
     last = asked = time.time() - idle_seconds()
+    looked = 0
     while True:
         time.sleep(5)
         now = time.time()
@@ -78,6 +96,9 @@ def watch(icon):
                 icon.notify(still_there(work, now), "Roger")
                 asked = now
         last = latest
+        if now - looked > 60 and now - latest < 10 * 60:
+            look_around(icon)
+            looked = now
 
 
 OLLAMA = Path.home() / "roger-ollama"
@@ -107,6 +128,8 @@ def start(icon):
     icon.notify(text, "Roger")
     threading.Thread(target=watch, args=(icon,), 
                      daemon=True).start()
+    if phone.SETTINGS.exists():
+        threading.Thread(target=phone.main, daemon=True).start()
 
 
 def close(icon, item):

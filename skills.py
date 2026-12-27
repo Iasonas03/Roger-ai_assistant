@@ -6,6 +6,7 @@
 import re
 from datetime import date, datetime, timedelta
 import difflib
+import activity
 import planner
 from planner import plain, show_date, show_minutes, sound
 
@@ -258,3 +259,10 @@ def show_log(memory, text):
         return "Δεν έχω μετρήσει δουλειά ακόμη. Ξεκίνα με /ξεκινάω."
     return "\n".join(f"  {show_date(day)}: {title}, {show_minutes(minutes)}"
                      for (day, title), minutes in list(totals.items())[-14:])
+    
+@skill("δείχνει πόση ώρα ήσουν σήμερα σε κάθε παράθυρο", "σήμερα", "today")
+def show_today(memory, text):
+    seen = activity.summary()
+    if not seen:
+        return "Δεν έχω δει τίποτα ακόμα σήμερα. Είναι ανοιχτό το εικονίδιό μου κάτω δεξιά;"
+    return "Σήμερα σε είδα σε αυτά:\n" + seen
