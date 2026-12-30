@@ -12,11 +12,16 @@ from memory import Memory
 SETTINGS = roger.HERE / "telegram.json"
 
 
+class TooLate(Exception):
+    """Απάντησες πολύ μετά την ερώτηση, άρα μάλλον λες κάτι καινούριο."""
+
+
 class Phone:
     def __init__(self, token, chat=None):
         self.token, self.chat = token, chat
         self.next_update = 0
         self.unfinished = ""
+        self.waiting = None
 
     def call(self, method, **data):
         body = json.dumps(data).encode("utf-8")
@@ -42,6 +47,9 @@ class Phone:
 
     def listen(self):
         """Περιμένει το επόμενο δικό σου μήνυμα και αγνοεί όλους τους άλλους."""
+        if self.waiting:
+            text, self.waiting = self.waiting, None
+            return text
         for chat, text in self.messages():
             if chat == self.chat:
                 return text
@@ -62,7 +70,12 @@ class Phone:
     def ask(self, question):
         """Παίρνει τη θέση του input."""
         self.show(question)
-        return self.listen()
+        asked = time.time()
+        text = self.listen()
+        if time.time() - asked > 15 * 60:
+            self.waiting = text
+            raise TooLate
+        return text
 
 
 def connect():
@@ -83,6 +96,13 @@ def connect():
     return phone
 
 
+def push(text):
+    """Στέλνει κάτι στο κινητό χωρίς να το έχεις ζητήσει."""
+    if SETTINGS.exists():
+        saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        Phone(saved["token"], saved["chat"]).show(text)
+
+
 def main():
     config = json.loads((roger.HERE / "config.json").read_text(encoding="utf-8-sig"))
     brain = OllamaBrain(config)
@@ -100,6 +120,8 @@ def main():
             line = "/βοήθεια"
         try:
             roger.handle(config, brain, Memory(roger.HERE / "memory.json"), line)
+        except TooLate:
+            phone.show("Άφησα την παλιά ερώτηση, γιατί πέρασε ώρα.")
         except Exception as error:
             phone.show(f"Κάτι χάλασε: {error}")
 

@@ -1,6 +1,8 @@
 from datetime import date, timedelta, datetime
 from pathlib import Path
 import activity
+import agenda
+import habits
 import phone
 import planner
 from memory import Memory
@@ -72,14 +74,19 @@ def look_around(icon):
     title = activity.note()
     site = next((name for name in DISTRACTIONS if name.lower() in title.lower()), None)
     work = current_work()
+    if title and not site:
+        habits.note(title, Memory(Path(__file__).resolve().parent / "memory.json"))
     drifting = drifting + 1 if site and work else 0
     if drifting == 15:
-        icon.notify(f"Ξεκίνησες «{work[0]}», αλλά είσαι 15 λεπτά στο {site}. Συνεχίζουμε;"[:250], "Roger")
+        text = f"Ξεκίνησες «{work[0]}», αλλά είσαι 15 λεπτά στο {site}. Συνεχίζουμε;"[:250]
+        icon.notify(text, "Roger")
+        phone.push(text)
 
 
 def watch(icon):
     last = asked = time.time() - idle_seconds()
     looked = 0
+    told = date.today() if datetime.now().hour >= 20 else None
     while True:
         time.sleep(5)
         now = time.time()
@@ -94,11 +101,17 @@ def watch(icon):
             asked = work[1] if work else now
             if now - asked > CHECK:
                 icon.notify(still_there(work, now), "Roger")
+                phone.push(still_there(work, now))
                 asked = now
         last = latest
         if now - looked > 60 and now - latest < 10 * 60:
             look_around(icon)
             looked = now
+        if datetime.now().hour >= 20 and told != date.today():
+            told = date.today()
+            phone.push(reminder_text() + "\n\n" + agenda.evening())
+            if date.today().weekday() == 6:
+                phone.push(habits.report(Memory(Path(__file__).resolve().parent / "memory.json")))
 
 
 OLLAMA = Path.home() / "roger-ollama"

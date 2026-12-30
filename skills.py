@@ -7,6 +7,8 @@ import re
 from datetime import date, datetime, timedelta
 import difflib
 import activity
+import agenda
+import habits
 import planner
 from planner import plain, show_date, show_minutes, sound
 
@@ -219,12 +221,18 @@ def start_work(memory, text):
     task = find_task(memory, text)
     if not task:
         return NO_TASK
+    before = ""
     if memory.session:
-        return "Έχω ήδη σημειώσει ότι ξεκίνησες κάτι. Πες μου πρώτα ότι τελείωσες."
+        open_for = datetime.now() - datetime.fromisoformat(memory.session["start"])
+        if memory.session["task"] == task["id"] and open_for < timedelta(hours=12):
+            return f"Το «{task['title']}» το μετράω ήδη. Καλή συνέχεια!"
+        before = stop_work(memory, "") + "\n"
+        if memory.session:
+            return before.strip()
     now = datetime.now()
     memory.session = {"task": task["id"], "start": now.isoformat()}
     memory.save()
-    return f"ΟΚ, το σημειώνω! Ξεκίνησες «{task['title']}» στις {now:%H:%M}. Καλή δύναμη!"
+    return before + f"ΟΚ, το σημειώνω! Ξεκίνησες «{task['title']}» στις {now:%H:%M}. Καλή δύναμη!"
 
 
 @skill("σταματάει το χρονόμετρο, ή /σταμάτα 2ω αν το ξέχασες ανοιχτό", "σταμάτα", "stop")
@@ -235,6 +243,9 @@ def stop_work(memory, text):
     passed = max(1, round((datetime.now() - start).total_seconds() / 60))
     minutes = planner.parse_minutes(text) or passed
     task = next((t for t in memory.tasks if t["id"] == memory.session["task"]), None)
+    if task and passed > 12 * 60 and not planner.parse_minutes(text):
+        return (f"Το «{task['title']}» έμεινε ανοιχτό από {show_date(start.date().isoformat())}. "
+            "Πόσο δούλεψες τότε; Γράψε π.χ. /σταμάτα 2ω")
     memory.session = None
     if task is None:
         memory.save()
@@ -266,3 +277,27 @@ def show_today(memory, text):
     if not seen:
         return "Δεν έχω δει τίποτα ακόμα σήμερα. Είναι ανοιχτό το εικονίδιό μου κάτω δεξιά;"
     return "Σήμερα σε είδα σε αυτά:\n" + seen
+
+@skill("δείχνει το Google Calendar, π.χ. /ατζέντα ή /ατζέντα αύριο", "ατζέντα", "calendar")
+def show_agenda(memory, text):
+    for word in text.split():
+        day = planner.parse_date(word.strip(";?.,!"), date.today())
+        if day:
+            return agenda.show(day)
+    return agenda.show(date.today(), 7)
+
+@skill("μαθαίνει σε ποια εργασία ανήκει ένα παράθυρο, π.χ. /σύνδεσε kaggle | διπλωματική", "σύνδεσε", "link")
+def link_window(memory, text):
+    word, _, name = [part.strip() for part in text.partition("|")]
+    if len(word) < 3 or not name:
+        return "Γράψε π.χ. /σύνδεσε kaggle | διπλωματική"
+    task = find_task(memory, name) or guess_task(memory, name)
+    if not task:
+        return NO_TASK
+    habits.link(word, task)
+    return f"ΟΚ, όταν βλέπω «{word}» θα μετράω χρόνο στο «{task['title']}»."
+
+
+@skill("δείχνει πώς δουλεύεις στα αλήθεια", "συνήθειες", "habits")
+def show_habits(memory, text):
+    return habits.report(memory)

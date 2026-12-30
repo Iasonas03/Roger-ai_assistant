@@ -4,3 +4,6 @@ __pycache__
 phone_topic.txt
 activity.json
 telegram.json
+calendar_url.txt
+habits.json
+habits.tmp
